@@ -61,7 +61,7 @@ const db = { doc, collection: c => query(c, []) };
 book.nameFor = (col, wish) => { const id = String(wish).replace(/[^A-Za-z0-9_.-]+/g, '-').slice(0, 100), r = docs.get(col + '/' + id); return id && !(r && !r.x) ? id : undefined; };
 
 /* ---------- sync ---------- */
-let running = false, again = false, timer = 0;
+let running = false, again = false, timer = 0, redraw = false, drawing = false;
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 800); };
 async function call(body, ms = 45000) {
   if (!URL_()) throw { code: 'nolink' };
@@ -100,9 +100,11 @@ async function sync() {
       await tx(['docs', 'kv'], 'readwrite', t => { const s = t.objectStore('docs'); gone.forEach(p => { if (!batch.has(p)) s.delete(p); }); batch.forEach((r, p) => s.put(r, p)); t.objectStore('kv').put(kv, 'state'); });
       gone.forEach(p => docs.delete(p)); batch.forEach((r, p) => { const now = docs.get(p); docs.set(p, now && now.q && !sent.has(p) ? now : now && now.q > (sent.get(p) || 0) ? { ...now, r: r.r } : r); });
       if (batch.size || gone.length) { fire(); if (channel) channel.postMessage(1); }
+      redraw = role === 'full' && !!a.pages;
       if (role !== book.role || !(role === 'full' && [...docs.values()].some(r => r.q))) break;
     }
     book.state = 'ok';
+    if (redraw && !drawing) { drawing = true; call({ action: 'pages', token: kv.token.full }, 300000).catch(() => {}).then(() => { drawing = false; }); } // the Sheet redraws its pages; nothing here waits for it
   } catch (e) { book.state = e && e.code || 'offline'; if (book.state !== 'nolink') timer = setTimeout(sync, 30000); }
   finally { running = false; show(); if (again) { again = false; syncSoon(); } }
 }

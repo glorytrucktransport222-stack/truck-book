@@ -116,7 +116,7 @@ body.guest .who button,body.guest .slot:not(.on){pointer-events:none}body.guest 
 <main id="vEnter">
   <section class="band"><div id="cards"></div><p style="margin:14px 0 0"><button data-add="costs">Add another cost (repairs, tolls…)</button></p></section>
   <section class="band" id="twice" style="background:var(--pane)" hidden><h2>Entered twice?</h2><div id="twiceL"></div></section>
-  <section class="band" id="lateBox" style="background:var(--pane)" hidden><h2>Earlier days to finish</h2><div id="late"></div></section>
+  <section class="band" id="lateBox" style="background:var(--pane)" hidden><h2>Earlier days with chop due</h2><div id="late"></div></section>
 </main>
 
 <style>
@@ -149,6 +149,8 @@ body.guest .who button,body.guest .slot:not(.on){pointer-events:none}body.guest 
     <div><label for="rate">Pay per ton (GH₵)</label><input id="rate" inputmode="decimal" autocomplete="off"><p class="note" id="rateN"></p></div>
     <div><label for="price">Company’s price for 1 litre of fuel (GH₵)</label><input id="price" inputmode="decimal" autocomplete="off"><p class="note" id="priceN"></p></div>
     <div><label for="chop">Chop for one trip (GH₵)</label><input id="chop" inputmode="decimal" autocomplete="off"><p class="note" id="chopN"></p></div>
+    <div><label for="dpay">Driver’s pay for 1 ton (GH₵)</label><input id="dpay" inputmode="decimal" autocomplete="off"><p class="note" id="dpayN"></p></div>
+    <div><label for="dchop">Is chop part of the driver’s pay?</label><select id="dchop"><option value="">Choose…</option><option value="0">No, chop is extra</option><option value="1">Yes, take it out of his pay</option></select><p class="note" id="dchopN"></p></div>
     <div><label for="paid">What the company actually paid (GH₵)</label><input id="paid" inputmode="decimal" autocomplete="off"><p class="note" id="paidN"></p></div>
   </form>
 </section>
@@ -174,7 +176,8 @@ body.guest .who button,body.guest .slot:not(.on){pointer-events:none}body.guest 
 @media(max-width:480px){.rec{grid-template-columns:minmax(0,1fr) auto}.rec .plate{grid-column:1/-1;justify-self:start}}
 </style>
 <main id="vRecords" hidden><section class="band">
-  <div class="find"><input id="q" type="search" placeholder="Find ticket, driver or truck" aria-label="Find ticket, driver or truck"><button id="csv" class="main" hidden>Save for Excel</button></div>
+  <div class="find"><input id="q" type="search" placeholder="Find ticket, driver or truck" aria-label="Find ticket, driver or truck"></div>
+  <div class="find" style="margin-top:10px"><select id="which" aria-label="Which months" style="flex:1 1 180px;width:auto"></select><button id="csv" class="main" hidden>Save for Excel</button></div>
   <p class="err" id="csvE" hidden></p>
   <div class="find" style="margin-top:10px"><button data-add="trips">Add trip</button><button data-tab="fuel">Add fuel</button><button data-add="costs">Add cost</button></div>
   <div id="list"></div>
@@ -197,7 +200,7 @@ dialog .big{font-size:22px;font-weight:600;min-height:54px}
 <dialog id="dlg" aria-labelledby="dT"><form id="form" novalidate>
   <div><h2 id="dT" style="margin:0"></h2><p id="ctx"></p></div>
   <div id="photoBox"><input class="vh" id="photo" type="file" accept="image/*"><label class="shoot" for="photo" id="photoL"></label><p id="rd" role="status" hidden></p><div id="thumb"></div></div>
-  <div class="h" data-w><label for="date">Date</label><input id="date" type="date"></div>
+  <div class="h" data-w><label for="date" id="dateL">Date</label><input id="date" type="date"></div>
   <div class="h" data-w><label for="truck">Truck</label><select id="truck"></select></div>
   <div data-w data-k="trips chop"><label for="driver">Driver</label><input id="driver" list="drvs" autocomplete="off"><datalist id="drvs"></datalist></div>
   <div class="h" data-k="trips"><label for="time">Print time (24-hour)</label><input class="big" id="time" inputmode="numeric" autocomplete="off" placeholder="14:32" maxlength="5" enterkeyhint="next"></div>
@@ -229,7 +232,7 @@ dialog .big{font-size:22px;font-weight:600;min-height:54px}
 </form></dialog>
 
 </div>
-<script src="config.js"></script><script src="book.js"></script>
+<script src="config.js"></script><script src="layout.js"></script><script src="book.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -292,7 +295,8 @@ function perDriver(){
   for(const x of D.costs)if(x.chop)get(x.driver).chops.push(x);
   return [...m.values()].filter(d=>d.trips.length||d.chops.length).map(d=>{
     const kg=sum(d.trips,net);
-    return {...d,n:d.trips.length,kg,earned:rate==null?null:kg/1000*rate,chop:sum(d.chops,x=>x.amount)};
+    const chop=sum(d.chops,x=>x.amount),dp=inherit('dpay').v,full=dp==null?null:kg/1000*dp;
+    return {...d,n:d.trips.length,kg,earned:rate==null?null:kg/1000*rate,chop,pay:full==null?null:inherit('dchop').v===1?Math.max(0,full-chop):full};
   });
 }
 function group(){
@@ -310,7 +314,7 @@ function render(){
   for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',b.dataset.tab===view);
   $('vEnter').hidden=$('eHead').hidden=view!=='enter';$('vFuel').hidden=view!=='fuel';$('vMoney').hidden=$('mFig').hidden=view!=='money';$('vRecords').hidden=view!=='records';$('mHead').hidden=view==='enter';
   $('mname').textContent=mName(ym);
-  enter(ok);fuelPage(ok);money(ok);list(ok);if(cur?.chop)$('payTo').innerHTML=telRow($('driver').value.trim());
+  enter(ok);fuelPage(ok);money(ok);list(ok);monthsList();if(cur?.chop)$('payTo').innerHTML=telRow($('driver').value.trim());
 }
 function people(truck){
   const seen=new Set(),out=[];
@@ -324,17 +328,17 @@ function enter(ok){
   $('dname').textContent=(dy===w?'Today, ':dy===iso(at(w,-1))?'Yesterday, ':'')+at(dy).toLocaleDateString('en-GB',{weekday:dy===w||dy===iso(at(w,-1))?undefined:'long',day:'numeric',month:'long'});
   let n=0,c=0;
   $('cards').innerHTML=D.trucks.map(t=>`<div><span class="plate">${esc(t.id)}</span>`+people(t.id).map(({s,name})=>{
-    const g=cell(t.id,name),a=`data-t="${esc(t.id)}" data-s="${s}" data-n="${esc(name)}"`,c2=g.trips.filter(x=>chopOf[x.id]).length,done=g.trips.length>1&&c2===g.trips.length;
+    const g=cell(t.id,name),a=`data-t="${esc(t.id)}" data-s="${s}" data-n="${esc(name)}"`,c2=g.trips.filter(x=>chopOf[x.id]).length,done=g.trips.length>0&&c2===g.trips.length;
     n+=g.trips.length;c+=g.trips.filter(x=>chopOf[x.id]).length;
     const slot=(k,name,rec,val,o={})=>`<button class="slot${rec?' on':o.due?' due':''}${o.wide?' wide':''}" data-slot="${k}" ${a}${rec?` data-id="${esc(rec.id)}"`:''}${o.trip?` data-trip="${esc(o.trip)}"`:''}${o.off?' disabled':''}><small>${name}</small>${rec?val:o.due?'Due':o.off||guest()?'–':'Add'}</button>`;
     if(s&&name&&learning(name)&&!g.trips.length)return `<div class="shift"><div class="who"><button data-who="${s}" data-t="${esc(t.id)}" data-n="${esc(name)}">${esc(name)}</button><span>Still learning</span></div><div class="tel">${telRow(name)}</div><div class="slots">${g.loose.map((x,i)=>slot('chop','Chop'+(g.loose.length>1?' '+(i+1):''),x,'₵'+short(x.amount))).join('')}${slot('chop',g.loose.length?'More chop':'Chop',null,'')}</div></div>`;
     const pair=i=>{const x=g.trips[i],h=x&&chopOf[x.id];return slot('trips','Trip '+(i+1),x,x&&tons(net(x)))+slot('chop','Chop '+(i+1),h,h&&'₵'+short(h.amount),{due:!!x,off:!x,trip:x?.id})};
-    return `<div class="shift"><div class="who">${s?`<button data-who="${s}" data-t="${esc(t.id)}" data-n="${esc(name)}">${esc(name||'Add driver’s name')}</button>`:`<b>${esc(name||'No driver name')}</b>`}<span${done?' class="ok"':''}>${done?'Done':(g.trips.length>2?g.trips.length+' trips':g.trips.length+' of 2 trips')}</span></div>${name?`<div class="tel">${telRow(name)}</div>`:''}<div class="slots">`
+    return `<div class="shift"><div class="who">${s?`<button data-who="${s}" data-t="${esc(t.id)}" data-n="${esc(name)}">${esc(name||'Add driver’s name')}</button>`:`<b>${esc(name||'No driver name')}</b>`}<span${done?' class="ok"':''}>${g.trips.length?g.trips.length+(g.trips.length===1?' trip':' trips')+(done?', done':''):'No trips yet'}</span></div>${name?`<div class="tel">${telRow(name)}</div>`:''}<div class="slots">`
       +Array.from({length:Math.max(2,g.trips.length)},(_,i)=>pair(i)).join('')
       +g.loose.map(x=>slot('chop','Chop with no trip',x,'₵'+short(x.amount),{wide:true})).join('')+'</div>'
-      +(g.trips.length>1?`<button class="more" data-slot="trips" ${a}>Add an extra trip</button>`:'')+'</div>';
+      +`<button class="more" data-slot="trips" ${a}>Add an extra trip</button>`+'</div>';
   }).join('')+'</div>').join('')||`<p>${ok?'No trucks yet. Add one in the Money tab.':'Loading…'}</p>`;
-  const m=D.trucks.length,want=sum(D.trucks,t=>people(t.id).filter(p=>p.s&&!(p.name&&learning(p.name))).length*2);$('dprog').textContent=ok&&m?`${n} of ${Math.max(want,n)} trips, ${c} of ${Math.max(want,n)} chops`:'';
+  const m=D.trucks.length;$('dprog').textContent=ok&&m?n+(n===1?' trip, ':' trips, ')+(n-c?(n-c)+' chop due':n?'all chop sent':'no chop due'):'';
   const pairs=[],seen={};
   for(const [k,a] of [['fuel',D.fuel],['costs',D.costs.filter(x=>!x.chop)]])for(const x of a){const id=k==='fuel'?[k,x.date,x.truck,x.litres]:[k,x.date,x.truck,x.amount,nameKey(x.what)];(seen[id]??=[]).push({k,x})}
   for(const t of D.trips)(seen['t'+t.ticket]??=[]).push({k:'trips',x:t});
@@ -342,7 +346,7 @@ function enter(ok){
   $('twice').hidden=!ok||!pairs.length;
   $('twiceL').innerHTML=pairs.map((g,i)=>{const {k,x}=g[0];return `<div style="margin:0 0 14px"><b>${k==='trips'?'Ticket '+esc(x.ticket):k==='fuel'?short(x.litres)+' litres for '+esc(x.truck):esc(x.what)+', '+cedi(x.amount)}</b>, ${dName(x.date)}, is saved ${g.length} times.<div class="find" style="margin-top:6px"><button data-both="${i}">Both are correct</button>${k==='trips'?'':`<button data-one="${i}">Keep only one</button>`}</div></div>`}).join('');
   PAIRS=pairs;
-  const late=[...new Set(Object.values(G).filter(g=>g.date<w&&g.date!==dy&&(g.trips.length<2||g.trips.some(x=>!chopOf[x.id]))&&(g.trips.length||!learning(g.name))).map(g=>g.date))].sort().reverse();
+  const late=[...new Set(Object.values(G).filter(g=>g.date<w&&g.date!==dy&&g.trips.some(x=>!chopOf[x.id])).map(g=>g.date))].sort().reverse();
   $('lateBox').hidden=!ok||!late.length;
   $('late').innerHTML=late.map(d=>`<button data-go="${esc(d)}">${at(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}</button>`).join('');
 }
@@ -360,6 +364,7 @@ function fuelPage(ok){
   }).join('')||`<p>${ok?'No trucks yet. Add one in the Money tab.':'Loading…'}</p>`;
 }
 function money(ok){
+  const dp=perDriver().map(d=>d.pay),dpay=inherit('dpay').v==null?null:sum(dp,x=>x);
   const t=totals(),wait=ok?'Not known yet':'…';
   $('dueLabel').textContent=ok&&t.due==null&&t.earned!=null?'Earned so far, before the fuel deduction':'Company should pay';
   $('due').textContent=!ok?'…':t.due!=null?cedi(t.due):t.earned!=null?cedi(t.earned):'Enter pay per ton';
@@ -367,23 +372,23 @@ function money(ok){
     ['Carried',ok?tons(t.kg):'…',ok?t.n+(t.n===1?' trip':' trips'):''],
     ['Earned',ok&&t.earned!=null?cedi(t.earned):wait,ok&&t.earned!=null?tons(t.kg)+' × GH₵'+short(inherit('rate').v):''],
     ['Fuel deduction',ok&&t.fuel!=null?cedi(t.fuel):ok?'Needs fuel price':'…',ok?short(t.L)+' litres'+(inherit('price').v!=null&&!D.fuel.some(x=>x.price!=null)?' × GH₵'+short(inherit('price').v):''):''],
-    ['Left after your costs',ok&&t.left!=null?cedi(t.left):wait,ok?cedi(t.costs)+' chop and costs':'']
+    ['Left for you',ok&&t.left!=null&&dpay!=null?cedi(t.left-dpay):wait,ok?cedi(t.costs)+' chop and costs'+(dpay!=null?', '+cedi(dpay)+' driver pay':''):'']
   ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}<small>${r[2]}</small></dd></div>`).join('');
   const own=month();
-  for(const k of ['rate','price','chop','paid']){
+  for(const k of ['rate','price','chop','dpay','dchop','paid']){
     const h=k==='paid'?{v:own.paid??null,from:ym}:inherit(k);
     if(document.activeElement!==$(k))$(k).value=h.v??'';
     $(k).disabled=!ok||guest();
-    if(k!=='paid'&&!$(k+'N').classList.contains('err'))$(k+'N').textContent=h.v!=null&&h.from!==ym?'Carried over from '+mName(h.from):h.v!=null?'':k==='price'?'Waiting for the company’s price':k==='chop'?'Fills in the amount for you each time':'';
+    if(k!=='paid'&&!$(k+'N').classList.contains('err'))$(k+'N').textContent=h.v!=null&&h.from!==ym?'Carried over from '+mName(h.from):h.v!=null?'':k==='price'?'Waiting for the company’s price':k==='chop'?'Fills in the amount for you each time':k==='dpay'?'Same for every driver. Needed to know what to pay them':k==='dchop'?'Until you choose, chop is counted as extra':'';
   }
   if(!$('paidN').classList.contains('err'))$('paidN').textContent=own.paid==null?'Fill in when they pay you':t.due==null?'Add the fuel price to compare':Math.abs(own.paid-t.due)<.005?'Matches your records':own.paid<t.due?cedi(t.due-own.paid)+' less than your records':cedi(own.paid-t.due)+' more than your records';
   $('drivers').innerHTML=perDriver().map(x=>`<div><h3 style="font-size:22px">${esc(x.name)}</h3><dl>`+[
     ['Trips',x.n],['Carried',tons(x.kg)],['Earned',x.earned==null?'—':cedi(x.earned)],['Chop sent',cedi(x.chop)]
-  ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`</dl></div>`).join('')||`<p>${ok?'No trips this month yet.':'Loading…'}</p>`;
+  ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`<div class="tot"><dt>Pay this driver</dt><dd>${x.pay==null?'Needs his price per ton':cedi(x.pay)}</dd></div></dl></div>`).join('')||`<p>${ok?'No trips this month yet.':'Loading…'}</p>`;
   const shared=sum(D.costs.filter(c=>c.truck==='all'),c=>c.amount);
   $('trucks').innerHTML=D.trucks.length?D.trucks.map(k=>{const x=totals(k.id);return `<div><span class="plate">${esc(k.id)}</span><dl>`+[
     ['Trips',x.n],['Carried',tons(x.kg)],['Earned',x.earned==null?'—':cedi(x.earned)],[`Fuel (${short(x.L)} litres)`,x.fuel==null?'Needs price':cedi(x.fuel)],['Driver chop',cedi(x.chop)],['Other costs',cedi(x.costs-x.chop)]
-  ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`<div class="tot"><dt>Left</dt><dd>${x.left==null?'Needs price':cedi(x.left)}</dd></div></dl></div>`}).join('')+(shared?`<p class="note">Costs shared by all trucks: ${cedi(shared)}. They are taken from the total only.</p>`:''):`<p>${ok?'No trucks yet.':'Loading…'}</p>`;
+  ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`<div class="tot"><dt>Left before driver pay</dt><dd>${x.left==null?'Needs price':cedi(x.left)}</dd></div></dl></div>`}).join('')+(shared?`<p class="note">Costs shared by all trucks: ${cedi(shared)}. They are taken from the total only.</p>`:''):`<p>${ok?'No trucks yet.':'Loading…'}</p>`;
 }
 function list(ok){
   const q=$('q').value.trim().toLowerCase(),rate=inherit('rate').v,price=inherit('price').v;
@@ -411,7 +416,7 @@ function sub(k,q,keep){
 function watch(){
   subs.forEach(f=>f());subs=[];
   for(const k of ['trips','fuel','costs']){D[k]=[];live[k]=0}
-  for(const k of ['rate','price','chop','paid'])$(k+'N').classList.remove('err');
+  for(const k of ['rate','price','chop','dpay','dchop','paid'])$(k+'N').classList.remove('err');
   
   for(const k of ['trips','fuel','costs'])sub(k,db.collection(k).where('ym','==',ym));
   status();render();
@@ -421,7 +426,7 @@ const setDay=d=>{dy=d;setMonth(d.slice(0,7))};
 $('q').oninput=()=>list(isLive());
 $('rates').onsubmit=e=>{e.preventDefault();document.activeElement.blur()};
 let chain=Promise.resolve();
-for(const k of ['rate','price','chop','paid'])$(k).onchange=()=>{
+for(const k of ['rate','price','chop','dpay','dchop','paid'])$(k).onchange=()=>{
   const v=num($(k).value),n=$(k+'N'),m=ym;
   n.classList.toggle('err',Number.isNaN(v));
   if(Number.isNaN(v)){n.textContent='Numbers only, please';return}
@@ -443,7 +448,7 @@ function tidy(){const e=$('ticket'),f=e.value,m=PRE.exec(f);if(!m)return;$('pre'
 function calc(){
   const g=num($('gross').value),t=num($('tare').value),d=num($('deduct').value)||0,r=inherit('rate').v,f=fullTicket();
   $('calc').textContent=g&&t&&g-t-d>0?`Load ${nf(g-t-d)} kg${d?' after taking off '+nf(d):''} = ${tons(g-t-d)}`+(r==null?'':' = '+cedi((g-t-d)/1000*r)):'The load will show here';
-  const early=clean($('time').value);$('nextBox').hidden=cur?.k!=='trips'||(guest()&&!$('next').checked)||!($('next').checked||(early&&early<'12:00'));$('nextL').textContent=$('date').value?`The ticket was printed the next day, ${dShort(iso(at($('date').value,1)))}`:'The ticket was printed the next day';
+  const early=clean($('time').value);$('nextBox').hidden=!$('next').checked;$('nextL').textContent=$('date').value?`The ticket was printed the next day, ${dShort(iso(at($('date').value,1)))}`:'The ticket was printed the next day';
   $('tFull').textContent=f?'Ticket '+f:`The app adds ${preNow()||'the date'}${preNow()?' and the date':''} for you.`;$('preB').textContent=preNow()?`Not ${preNow()}? Change it`:'Add letters';$('preB').hidden=!!cur?.preOpen;$('preBox').hidden=cur?.k!=='trips'||!cur.preOpen;
 }
 function shape(){
@@ -452,6 +457,7 @@ function shape(){
     const f=e.querySelector('input,select')?.id;
     e.hidden=(e.dataset.k&&!e.dataset.k.split(' ').includes(m))||('w' in e.dataset&&!cur.wide&&!(f==='driver'&&cur.askDriver));
   }
+  $('dateL').textContent=m==='trips'?'Date on the receipt':'Date';
   $('ctx').hidden=cur.wide;$('wide').hidden=cur.wide||!!cur.trip;
   $('wide').textContent=m==='trips'?'Change date, truck or driver':m==='fuel'?'Change date, truck or price':'Change date, truck or driver';
   $('ctx').textContent=[$('driver').value,$('truck').value,dName($('date').value)].filter(Boolean).join(' · ');
@@ -598,6 +604,7 @@ function read(){
   const n=(i,l,min)=>{const v=num($(i).value);if(v==null||Number.isNaN(v)||v<min)throw l;return v};
   if(k==='trips'){
     o.time=clean($('time').value)||null;if(!$('driver').value.trim())throw 'Type the driver’s name.';if($('time').value.trim()&&!o.time)throw 'Type the time in 24-hour form, as on the ticket (for example 14:32).';o.driver=real($('driver').value);o.ticket=fullTicket();
+    if(tDate(o.ticket)&&!$('next').checked){o.date=tDate(o.ticket);o.ym=o.date.slice(0,7)} // under the day printed on the receipt
     if(!o.ticket)throw 'Type the last 5 numbers of the ticket, so the same trip is not counted twice.';
     o.gross=n('gross','Type the gross weight in kg, as on the ticket (for example 50970).',1000);
     o.tare=n('tare','Type the tare weight in kg, as on the ticket (for example 16230).',1000);
@@ -696,106 +703,35 @@ $('savePlate').onclick=async()=>{
 $('csv').onclick=async()=>{
   const say=m=>{$('csvE').textContent=m;$('csvE').hidden=!m};say('');
   if(!window.ExcelJS){say('Still getting ready. Try again in a moment.');loadX();return}
-  if(!isLive()||!(D.trips.length+D.fuel.length+D.costs.length)){say('There are no records to save for this month.');return}
-  try{await dl.save({filename:'Truck records '+ym+'.xlsx',data:await workbook()})}
-  catch(e){if(e?.code!=='declined')say(e?.code==='host_unavailable'?'This app cannot save files. Open the page in a browser or on your laptop.':'The file could not be saved. Please try again.')}
+  const w=$('which').value;if(!w){say('There are no records to save yet.');return}
+  try{await dl.save({filename:'Truck records '+(w==='all'?'all months':w)+'.xlsx',data:await workbook(w==='all'?null:[w])})}catch(e){say('The file could not be saved. Please try again.')}
 };
-async function workbook(){
-  const rate=inherit('rate').v,price=inherit('price').v,all=totals(),wb=new ExcelJS.Workbook();
-  const C={dark:'FF1D2B0A',lime:'FF9FE51C',pale:'FFEFFAD6',plate:'FFF7DD22',white:'FFFFFFFF',line:'FFD5DEC6',Trip:['FFF1FADF','FF5FA300'],Fuel:['FFFFEBD6','FFE8730C'],Cost:['FFFFE1E4','FFC9283E']};
-  const fill=(c,k)=>{c.fill={type:'pattern',pattern:'solid',fgColor:{argb:k}}},font=(c,color,size=11,bold=false)=>{c.font={name:'Calibri',size,bold,color:{argb:color}}};
-  const mid={vertical:'middle',horizontal:'center'},edge={style:'thin',color:{argb:C.line}},box={top:edge,bottom:edge,left:edge,right:edge};
-  const day=d=>new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8))),tm=x=>x.time?(+x.time.slice(0,2)*60+ +x.time.slice(3,5))/1440:null;
-  const by=a=>[...a].sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:clock(x)<clock(y)?-1:1);
-  const rows=[
-    ...by(D.trips).map(x=>['Trip',day(printed(x)),tm(x),tripNo(x.id),x.truck,x.driver,x.ticket,x.gross,x.tare,x.deduct||0,net(x),net(x)/1000,null,null,null,rate==null?null:net(x)/1000*rate,null]),
-    ...by(D.fuel).map(x=>{const p=x.price??price;return ['Fuel',day(x.date),null,null,x.truck,null,null,null,null,null,null,null,x.litres,p,null,null,p==null?null:x.litres*p]}),
-    ...by(D.costs).map(x=>['Cost',day(x.date),null,x.chop?tripNo(tripOf(x))||null:null,x.truck==='all'?'All trucks':x.truck,x.chop?x.driver:null,x.chop?D.trips.find(t=>t.id===tripOf(x))?.ticket??null:null,null,null,null,null,null,null,null,x.chop?'Driver chop':x.what,null,x.amount])];
-  const title=(ws,last,text)=>{ws.mergeCells('A1:'+last+'1');const c=ws.getCell('A1');c.value=text;fill(c,C.dark);font(c,C.lime,24,true);c.alignment={vertical:'middle',horizontal:'left',indent:1};ws.getRow(1).height=46};
-  const page=ws=>{ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0}};
-  const head=(ws,n,names)=>{const r=ws.getRow(n);r.height=30;names.forEach((h,i)=>{const c=r.getCell(i+1);c.value=h;fill(c,C.dark);font(c,C.white,11,true);c.alignment={...mid,wrapText:true}})};
-
-  driversSheet(wb,{C,fill,font,mid,box,title,page,day,tm});
-  const ws=wb.addWorksheet('Records',{views:[{state:'frozen',ySplit:6,showGridLines:false}]}),H=6,A=H+1,Z=H+rows.length,rg=k=>k+A+':'+k+Z;
-  [9,14,9,9,15,14,20,11,11,10,11,10,10,11,20,16,16].forEach((w,i)=>{ws.getColumn(i+1).width=w});
-  title(ws,'Q','Truck trip book  |  '+mName(ym));ws.getRow(2).height=8;ws.getRow(5).height=10;ws.getRow(3).height=20;ws.getRow(4).height=34;
-  const M='"GH₵"#,##0.00',f=(formula,result)=>({formula,result}),need='Needs fuel price',fuelF=`SUMIF(${rg('A')},"Fuel",${rg('Q')})`,costF=`SUMIF(${rg('A')},"Cost",${rg('Q')})`,earnF=`SUM(${rg('P')})`;
-  [['A','C','Trips',f(`COUNTIF(${rg('A')},"Trip")`,all.n),'0',C.lime],
-   ['D','F','Tons carried',f(`SUM(${rg('L')})`,all.kg/1000),'#,##0.00" t"',C.lime],
-   ['G','I','Earned',all.earned==null?'Needs pay per ton':f(earnF,all.earned),M,C.lime],
-   ['J','M','Fuel deduction',all.fuel==null?need:f(fuelF,all.fuel),M,'FFFFB36B'],
-   ['N','O','Company should pay',all.due==null?need:f(earnF+'-'+fuelF,all.due),M,C.plate],
-   ['P','Q','Left after your costs',all.left==null?need:f(earnF+'-'+fuelF+'-'+costF,all.left),M,C.plate]
-  ].forEach(([x,y,l,v,z,k])=>{for(const [r,val,size] of [[3,l,11],[4,v,17]]){ws.mergeCells(x+r+':'+y+r);const c=ws.getCell(x+r);c.value=val;fill(c,k);font(c,C.dark,size,true);c.alignment=mid;if(r===4)c.numFmt=z;
-    const m={style:'medium',color:{argb:C.white}};for(let i=x.charCodeAt(0);i<=y.charCodeAt(0);i++)ws.getCell(String.fromCharCode(i)+r).border={left:i===x.charCodeAt(0)?m:undefined,right:i===y.charCodeAt(0)?m:undefined}}});
-  head(ws,H,['Type','Date','Time','Trip no.','Truck','Driver','Ticket No.','Gross kg','Tare kg','Deduct kg','Load kg','Tons','Litres','Fuel price','Cost for','Earned','Taken off']);
-  const fm={2:'dd mmm yyyy',3:'hh:mm',8:'#,##0',9:'#,##0',10:'#,##0',11:'#,##0',12:'#,##0.00',13:'#,##0',14:'#,##0.00',16:M,17:M};
-  rows.forEach((v,i)=>{const r=ws.getRow(A+i),[bg,strong]=C[v[0]];r.height=22;v.forEach((x,j)=>{const c=r.getCell(j+1);if(x!=null)c.value=x;fill(c,bg);font(c,C.dark);c.border=box;c.alignment={vertical:'middle',horizontal:j>6&&j!==14?'right':'center'};if(fm[j+1])c.numFmt=fm[j+1]});
-    fill(r.getCell(1),strong);font(r.getCell(1),C.white,11,true);fill(r.getCell(5),C.plate);font(r.getCell(5),C.dark,11,true);
-    if(v[0]==='Trip')r.getCell(12).value=f(`K${A+i}/1000`,v[11]);for(const k of [11,12,16,17])r.getCell(k).font={...r.getCell(k).font,bold:true}});
-  const T=ws.getRow(Z+1);T.height=28;for(let i=1;i<=17;i++){const c=T.getCell(i);fill(c,C.lime);font(c,C.dark,12,true);c.alignment={vertical:'middle',horizontal:i===1?'left':'right'}}
-  T.getCell(1).value='TOTAL';const add=(k,v,z)=>{const c=T.getCell(k);c.value=f(`SUBTOTAL(109,${rg(k)})`,v);c.numFmt=z};
-  add('K',all.kg,'#,##0');add('L',all.kg/1000,'#,##0.00');add('M',all.L,'#,##0');if(all.earned!=null)add('P',all.earned,M);if(all.fuel!=null)add('Q',all.fuel+all.costs,M);else if(D.fuel.length||D.costs.length){T.getCell('Q').value=need}
-  ws.autoFilter=`A${H}:Q${Z}`;page(ws);ws.pageSetup.printTitlesRow=H+':'+H;
-
-  const w2=wb.addWorksheet('Each truck',{views:[{showGridLines:false}]});[20,10,14,18,12,18,16,18].forEach((w,i)=>{w2.getColumn(i+1).width=w});
-  title(w2,'H','Each truck  |  '+mName(ym));w2.getRow(2).height=10;head(w2,3,['Truck','Trips','Tons','Earned','Litres','Fuel deduction','Costs','Left']);
-  const line=(n,l,x,k)=>{const r=w2.getRow(n);r.height=28;[l,x.n,x.kg/1000,x.earned??'Needs rate',x.L,x.fuel??need,x.costs,x.left??need].forEach((v,j)=>{const c=r.getCell(j+1);c.value=v;fill(c,k||(j?C.pale:C.plate));font(c,C.dark,12,!!k||!j||j===7);c.border=box;c.alignment={vertical:'middle',horizontal:j?'right':'center'};c.numFmt=[,'0','#,##0.00',M,'#,##0',M,M,M][j]||'@'})};
-  let n=4;for(const t of D.trucks)line(n++,t.id,totals(t.id));
-  const sc=sum(D.costs.filter(c=>c.truck==='all'),c=>c.amount);if(sc)line(n++,'Shared costs',{n:0,kg:0,earned:0,L:0,fuel:0,costs:sc,left:-sc});
-  line(n,'TOTAL',all,C.lime);page(w2);
+async function everything(){const o={};for(const c of ['trips','fuel','costs','months','trucks','drivers'])o[c]=(await db.collection(c).get()).docs.map(d=>({...d.data(),id:d.id}));return o}
+let whichKey='';
+async function monthsList(){
+  if(!db)return;const E=await everything(),L=[...new Set([...E.trips,...E.fuel,...E.costs].map(x=>x.ym))].sort().reverse(),k=L.join()+ym;if(k===whichKey)return;whichKey=k;
+  const old=$('which').value;$('which').innerHTML=L.map(m=>`<option value="${esc(m)}">${esc(mName(m))}</option>`).join('')+(L.length?'<option value="all">All months together</option>':'');
+  $('which').value=old==='all'?'all':L.includes(ym)?ym:L[0]||'';
+}
+async function workbook(only){
+  const wb=new ExcelJS.Workbook(),argb=h=>'FF'+h.slice(1).toUpperCase(),edge={style:'thin',color:{argb:'FFD5DEC6'}},box={top:edge,bottom:edge,left:edge,right:edge};
+  for(const p of truckBook(await everything(),only)){
+    const ws=wb.addWorksheet(p.name,{views:[p.freeze?{state:'frozen',ySplit:p.freeze,showGridLines:false}:{showGridLines:false}]});
+    p.widths.forEach((w,i)=>{ws.getColumn(i+1).width=w});
+    p.rows.forEach((r,i)=>{
+      const row=ws.getRow(i+1);if(r.h)row.height=r.h;if(r.brk)row.addPageBreak();
+      r.cells.forEach((c,k)=>{const x=row.getCell(k+1);if(c.v!=null)x.value=c.f?{formula:c.f,result:c.v}:c.v;x.fill={type:'pattern',pattern:'solid',fgColor:{argb:argb(c.bg)}};x.font={name:'Calibri',size:c.s,bold:c.b,color:{argb:argb(c.ink)}};x.alignment={vertical:'middle',horizontal:c.a};if(c.z)x.numFmt=c.z;if(r.box)x.border=box});
+      r.cells.forEach((c,k)=>{if(c.span)ws.mergeCells(i+1,k+1,i+1,k+c.span)});
+    });
+    ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0};
+    if(p.name==='Records'&&p.rows.length>4){ws.autoFilter=`A3:Q${p.rows.length-1}`;ws.pageSetup.printTitlesRow='3:3'}
+  }
   return wb.xlsx.writeBuffer();
 }
 let lx;
 function loadX(){if(lx||window.ExcelJS)return;lx=document.createElement('script');lx.src='exceljs.min.js';lx.onerror=()=>{lx=null};document.head.append(lx)}
 
 
-function driversSheet(wb,{C,fill,font,mid,box,title,page,day,tm}){
-  const ws=wb.addWorksheet('Drivers',{views:[{showGridLines:false}]}),P=perDriver(),rate=inherit('rate').v,price=inherit('price').v,all=totals(),need='Needs fuel price',M='"GH₵"#,##0.00;-"GH₵"#,##0.00',W=13;
-  [11,14,9,9,16,21,12,12,11,13,11,17,17].forEach((w,i)=>{ws.getColumn(i+1).width=w});
-  title(ws,'M','Pay by driver  |  '+mName(ym));
-  let r=3;const f=(formula,result)=>({formula,result});
-  const bar=(text,bg,ink)=>{ws.mergeCells(`A${r}:M${r}`);const c=ws.getCell('A'+r);c.value=text;fill(c,bg);font(c,ink,16,true);c.alignment={vertical:'middle',horizontal:'left',indent:1};ws.getRow(r).height=32;r++};
-  const row=(vals,bg,o={})=>{const w=ws.getRow(r);w.height=o.h||22;for(let i=1;i<=W;i++){const c=w.getCell(i),v=vals[i-1];if(v!=null)c.value=v;fill(c,bg);font(c,o.ink||C.dark,o.size||11,!!o.bold);c.border=box;c.alignment=o.head?{...mid,wrapText:true}:{vertical:'middle',horizontal:i>6?'right':'center'};const z={2:'dd mmm yyyy',3:'hh:mm',7:'#,##0',8:'#,##0',9:'#,##0',10:'#,##0',11:'#,##0.00',12:M,13:M}[i];if(!o.head&&z)c.numFmt=z}return r++};
-  const ends=[],names=['','Date','Time','Trip no.','Truck','Ticket No.','Gross kg','Tare kg','Deduct kg','Load kg','Tons','Earned','Chop sent'];
-  for(const d of P){
-    const tel=telOf(d.name);bar(d.name.toUpperCase()+(tel?'   '+telShow(tel):''),C.plate,C.dark);row(names,C.dark,{head:1,ink:C.white,bold:1,h:26});const a=r,used=new Set();
-    for(const x of [...d.trips].sort((p,q)=>p.date!==q.date?(p.date<q.date?-1:1):clock(p)<clock(q)?-1:1)){
-      const ch=d.chops.find(c=>c.id===chopOf[x.id]?.id);if(ch)used.add(ch.id);
-      row(['Trip',day(printed(x)),tm(x),tripNo(x.id),x.truck,x.ticket,x.gross,x.tare,x.deduct||0,net(x),f(`J${r}/1000`,net(x)/1000),rate==null?null:net(x)/1000*rate,ch?ch.amount:null],C.Trip[0]);
-    }
-    for(const c of d.chops)if(!used.has(c.id))row(['Chop',day(c.date),null,null,c.truck,null,null,null,null,null,null,null,c.amount],C.Cost[0]);
-    const z=r-1,S=(c,v)=>f(`SUM(${c}${a}:${c}${z})`,v);
-    ends.push([d,row(['TOTAL',null,null,null,null,d.n+(d.n===1?' trip':' trips'),null,null,null,S('J',d.kg),S('K',d.kg/1000),d.earned==null?'Needs rate':S('L',d.earned),S('M',d.chop)],C.lime,{bold:1,size:12,h:28})]);
-    r++;
-  }
-  const merge=n=>{ws.mergeCells(`A${n}:E${n}`);ws.getCell('A'+n).alignment={vertical:'middle',horizontal:'left',indent:1}},chop=sum(P,d=>d.chop);
-  bar('GENERAL TOTAL, ALL DRIVERS',C.dark,C.lime);row(['Driver','','','','','Trips','','','',...names.slice(9)],C.dark,{head:1,ink:C.white,bold:1,h:26});
-  const a=r;
-  for(const [d,e] of ends)merge(row([d.name,,,,,d.n,,,,f('J'+e,d.kg),f('K'+e,d.kg/1000),d.earned==null?'Needs rate':f('L'+e,d.earned),f('M'+e,d.chop)],C.pale,{bold:1,h:24}));
-  const z=r-1,T=r,S=(c,v)=>z<a?v:f(`SUM(${c}${a}:${c}${z})`,v);
-  merge(row(['TOTAL',,,,,S('F',all.n),,,,S('J',all.kg),S('K',all.kg/1000),all.earned==null?'Needs rate':S('L',all.earned),S('M',chop)],C.lime,{bold:1,size:13,h:32}));
-  r++;bar('FUEL FOR EACH TRUCK',C.dark,C.lime);
-  const fe=[];
-  for(const t of D.trucks){
-    const F=D.fuel.filter(x=>x.truck===t.id).sort((p,q)=>p.date!==q.date?(p.date<q.date?-1:1):p.at-q.at);
-    bar('TRUCK '+t.id,C.plate,C.dark);
-    if(!F.length){row(['No fuel recorded this month'],C.Fuel[0]);ws.mergeCells(`A${r-1}:M${r-1}`);continue}
-    row(['','Date','','','Truck','','','','','Litres','','Price for 1 litre','Fuel deduction'],C.dark,{head:1,ink:C.white,bold:1,h:26});const a=r;
-    for(const x of F){const p=x.price??price,n=row(['Fuel',day(x.date),null,null,t.id,null,null,null,null,x.litres,null,p??need,p==null?need:x.litres*p],C.Fuel[0]);fill(ws.getCell('E'+n),C.plate);font(ws.getCell('E'+n),C.dark,11,true)}
-    const k=totals(t.id);fe.push(row(['TOTAL',null,null,null,t.id,F.length===1?'1 time':F.length+' times',null,null,null,f(`SUM(J${a}:J${r-1})`,k.L),null,null,k.fuel==null?need:f(`SUM(M${a}:M${r-1})`,k.fuel)],'FFFFB36B',{bold:1,size:12,h:28}));
-  }
-  const add=c=>fe.map(n=>c+n).join('+'),fu=row(['ALL TRUCKS',null,null,null,null,null,null,null,null,fe.length?f(add('J'),all.L):0,null,null,all.fuel==null?need:fe.length?f(add('M'),all.fuel):0],C.lime,{bold:1,size:13,h:30});ws.mergeCells(`A${fu}:I${fu}`);ws.getCell('A'+fu).alignment={vertical:'middle',horizontal:'left',indent:1};
-  r++;bar('WHAT THE COMPANY SHOULD PAY',C.dark,C.lime);
-  const line=(l,how,v,bg,big)=>{const n=r++;ws.mergeCells(`A${n}:E${n}`);ws.mergeCells(`F${n}:K${n}`);ws.mergeCells(`L${n}:M${n}`);ws.getRow(n).height=big?34:26;[['A',l,'left'],['F',how,'center'],['L',v,'right']].forEach(([c,x,h])=>{const e=ws.getCell(c+n);e.value=x;fill(e,bg);font(e,C.dark,big?15:12,big||c==='L');e.border=box;e.alignment={vertical:'middle',horizontal:h,indent:h==='center'?0:1}});ws.getCell('L'+n).numFmt=M;return n};
-  const mixed=D.fuel.some(x=>x.price!=null);
-  const e=line('Money earned',rate==null?'':`${tons(all.kg)} × GH₵${short(rate)} per ton`,all.earned==null?'Needs rate':f('L'+T,all.earned),C.pale);
-  const u=line('Take away fuel',short(all.L)+' litres'+(mixed?' at the prices recorded':price==null?'':` × GH₵${short(price)} per litre`),all.fuel==null?need:f('M'+fu,all.fuel),C.Fuel[0]);
-  const q=line('Company should pay','',all.due==null?need:f(`L${e}-L${u}`,all.due),C.plate,true);
-  const h=line('Take away driver chop','',f('M'+T,chop),C.Cost[0]),o=line('Take away other costs','Repairs, tolls and others',all.costs-chop,C.Cost[0]);
-  line('Left for you','',all.left==null?need:f(`L${q}-L${h}-L${o}`,all.left),C.lime,true);
-  page(ws);
-}
 $('copyOut').onclick=()=>window.claude.use('downloads').then(x=>x.save({filename:'Truck book copy '+iso(new Date())+'.json',data:window.book.copy()}));
 $('copyIn').onchange=async()=>{const f=$('copyIn').files[0];$('copyIn').value='';if(!f)return;try{const n=await window.book.bringIn(await f.text());$('copyN').textContent=n?n+' records brought in.':'Nothing new in that file. All its records are already here.'}catch{$('copyN').textContent='That file could not be read. Choose the truck book copy.'}};
 addEventListener('book-role',()=>render());
