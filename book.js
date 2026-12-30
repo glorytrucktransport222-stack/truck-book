@@ -72,14 +72,16 @@ async function call(body, ms = 45000) {
     return await r.json();
   } catch { throw { code: 'offline' }; } finally { clearTimeout(t); }
 }
+// Records typed before a log out are still sent, so they do not wait for the next login.
+const syncAs = () => book.role || (kv.token.full && [...docs.values()].some(r => r.q) ? 'full' : null);
 async function sync() {
   clearTimeout(timer);
-  if (!book.role || !kv.token[book.role]) return;
+  if (!syncAs() || !kv.token[syncAs()]) return;
   if (running) { again = true; return; }
   running = true; book.state = 'busy'; show();
   try {
     for (let round = 0; round < 60; round++) {
-      const role = book.role, mine = role === 'full' ? [...docs].filter(([, r]) => r.q).slice(0, 100) : [];
+      const role = syncAs(); if (!role || !kv.token[role]) break; const mine = role === 'full' ? [...docs].filter(([, r]) => r.q).slice(0, 100) : [];
       const sent = new Map(mine.map(([p, r]) => [p, r.q]));
       const a = await call({ action: 'sync', token: kv.token[role], since: kv.cursor, changes: mine.map(([path, r]) => ({ path, data: r.d, base: r.r, del: r.x, at: r.t })) });
       if (!a.ok) { if (a.error === 'login') { delete kv.token[role]; await saveKv(); logOut('Please log in again.'); return; } throw { code: a.error }; }
@@ -101,7 +103,7 @@ async function sync() {
       gone.forEach(p => docs.delete(p)); batch.forEach((r, p) => { const now = docs.get(p); docs.set(p, now && now.q && !sent.has(p) ? now : now && now.q > (sent.get(p) || 0) ? { ...now, r: r.r } : r); });
       if (batch.size || gone.length) { fire(); if (channel) channel.postMessage(1); }
       redraw = role === 'full' && !!a.pages;
-      if (role !== book.role || !(role === 'full' && [...docs.values()].some(r => r.q))) break;
+      if (role !== syncAs() || !(role === 'full' && [...docs.values()].some(r => r.q))) break;
     }
     book.state = 'ok';
     if (redraw && !drawing) { drawing = true; call({ action: 'pages', token: kv.token.full }, 300000).catch(() => {}).then(() => { drawing = false; }); } // the Sheet redraws its pages; nothing here waits for it
@@ -126,12 +128,31 @@ function show() {
   box.firstElementChild.textContent = book.notices.join(' ');
 }
 
+/* ---------- log out when nobody touches the app ---------- */
+const LIMIT = 5 * 60000, WARN = 30000;
+let touched = 0;
+const lastTouch = () => { let t = touched; try { t = Math.max(t, Number(localStorage.getItem('truck-touch')) || 0); } catch {} return t > Date.now() + 60000 ? 0 : t; };
+const touch = force => { const n = Date.now(); if (!force && n - touched < 1000) return; touched = n; try { localStorage.setItem('truck-touch', n); } catch {} $('idle').hidden = true; };
+function idleCheck() {
+  if (!book.role) return true;
+  const left = LIMIT - (Date.now() - lastTouch());
+  if (left <= 0) { $('idle').hidden = true; const n = [...docs.values()].filter(r => r.q).length, was = book.role; logOut('Logged out after 5 minutes without use.' + (was === 'full' && n ? ' ' + n + (n === 1 ? ' record is' : ' records are') + ' safe on this device and will be sent when there is internet.' : '')); sync(); return true; }
+  const home = document.querySelector('dialog[open]') || $('app'); if ($('idle').parentNode !== home) home.append($('idle'));
+  $('idle').hidden = left > WARN;
+  if (left <= WARN) $('idleT').textContent = 'You will be logged out in ' + Math.ceil(left / 1000) + ' seconds.';
+  return false;
+}
+for (const e of ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove']) addEventListener(e, x => { if (x.isTrusted && book.role && !(x.target.closest && x.target.closest('#idle')) && !idleCheck()) touch(); }, { capture: true, passive: true });
+addEventListener('click', x => { if (x.isTrusted && x.target.closest && x.target.closest('#idle button') && !idleCheck()) touch(true); });
+setInterval(idleCheck, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+
 /* ---------- login ---------- */
 const enc = new TextEncoder(), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function stretch(pw, salt) { const k = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']); return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 150000 }, k, 256)); }
 let ready, started = false; const gate = new Promise(r => { ready = r; });
 function enter(role) {
-  book.role = kv.role = role; saveKv(); document.body.classList.toggle('guest', role === 'guest');
+  touch(true); book.role = kv.role = role; saveKv(); document.body.classList.toggle('guest', role === 'guest');
   $('login').hidden = true; $('app').hidden = false; $('who').textContent = role === 'guest' ? 'Guest, view only' : '';
   if (!started) { started = true; ready(db); } else fire();
   dispatchEvent(new Event('book-role')); show(); sync();
@@ -168,7 +189,7 @@ addEventListener('DOMContentLoaded', async () => {
   };
   try { await load(); } catch { $('lE').textContent = 'This browser is not letting the app save on the device. Do not use private browsing.'; $('lE').hidden = false; $('login').hidden = false; return; }
   book.notices = kv.notices || [];
-  if (kv.role && kv.token[kv.role]) enter(kv.role); else $('login').hidden = false;
+  if (kv.role && kv.token[kv.role] && Date.now() - lastTouch() < LIMIT) enter(kv.role); else { kv.role = null; saveKv(); $('login').hidden = false; sync(); }
 });
 
 /* ---------- bring records in from a file, or keep a copy ---------- */
