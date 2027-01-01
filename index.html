@@ -137,10 +137,15 @@ body.guest .who button,body.guest .slot:not(.on){pointer-events:none}body.guest 
 <style>
 #fForm{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;align-items:end}
 #fForm input{font-size:20px;font-weight:600;min-height:52px}#fForm label .plate{font-size:16px;margin-bottom:4px}
-#fForm button{min-height:52px;font-size:18px}
+#fForm button{min-height:52px;font-size:18px}#fForm .pick{grid-column:1/-1}#fForm .pick>div{display:flex;gap:10px;flex-wrap:wrap}#fForm .pick button{flex:1 1 130px;max-width:260px}#fForm .pick button[aria-pressed=true]{background:var(--ink);color:#fff}#fForm .pick b{display:block;margin:0 0 6px;font-weight:600}
 </style>
 <section class="band rates" id="fuelAdd"><h2>Add fuel</h2>
-  <form id="fForm" novalidate><div><label for="fDate" style="padding-bottom:4px">Date they bought it</label><input id="fDate" type="date"></div><div id="fIn" style="display:contents"></div><button class="main" id="fSave">Save fuel</button></form>
+  <form id="fForm" novalidate><div><label for="fDate" style="padding-bottom:4px">Date they bought it</label><input id="fDate" type="date"></div><div class="pick" role="group" aria-labelledby="fWhoL"><b id="fWhoL">Who paid for it?</b><div><button type="button" data-fwho="" aria-pressed="true">Company</button><button type="button" data-fwho="brother" aria-pressed="false">My brother</button></div></div><div id="fIn" style="display:contents"></div>
+    <div id="fTop" hidden><div class="pick" role="group" aria-labelledby="fTruckL"><b id="fTruckL">Which truck?</b><div id="fTrucks"></div></div>
+      <div><label for="tL">Litres he bought</label><input id="tL" inputmode="decimal" autocomplete="off"></div>
+      <div><label for="tP">Price for 1 litre (GH₵)</label><input id="tP" inputmode="decimal" autocomplete="off"></div>
+      <div><label for="tA">Total he paid (GH₵)</label><input id="tA" inputmode="decimal" autocomplete="off"></div></div>
+    <button class="main" id="fSave">Save fuel</button></form>
   <p class="note" id="fN" role="status">Type the litres each truck took. Leave a truck empty if it did not buy fuel.</p>
 </section>
 <section class="band"><div class="trucks" id="fills"></div></section>
@@ -213,11 +218,13 @@ dialog .big{font-size:22px;font-weight:600;min-height:54px}
   <div class="h" data-k="trips"><label for="gross">Gross (kg)</label><input class="big" id="gross" inputmode="decimal" autocomplete="off" placeholder="50970" enterkeyhint="next"></div>
   <div class="h" data-k="trips"><label for="tare">Tare (kg)</label><input class="big" id="tare" inputmode="decimal" autocomplete="off" placeholder="16230" enterkeyhint="done"></div>
   <div data-k="trips"><label for="deduct">Deduct (kg), leave 0 if none</label><input class="big" id="deduct" inputmode="decimal" autocomplete="off" enterkeyhint="done"></div>
-  <div data-k="fuel"><label for="litres">Litres</label><input class="big" id="litres" inputmode="decimal" autocomplete="off"></div>
+  <div data-k="fuel top"><label for="fBy">Who paid for it?</label><select id="fBy"><option value="">Company</option><option value="brother">Brother</option></select></div>
+  <div data-k="fuel top"><label for="litres">Litres</label><input class="big" id="litres" inputmode="decimal" autocomplete="off"></div>
   <div data-w data-k="fuel"><label for="fprice">Price per litre, only if different</label><input id="fprice" inputmode="decimal" autocomplete="off"></div>
   <div data-k="costs"><label for="what">What was it for?</label><input id="what" list="whats" autocomplete="off"><datalist id="whats"><option>Repairs<option>Tyres<option>Tolls<option>Washing</datalist></div>
   <div class="tel" id="payTo" data-k="chop" style="margin:0"></div>
-  <div data-k="costs chop"><label for="amount">Amount (GH₵)</label><input class="big" id="amount" inputmode="decimal" autocomplete="off"></div>
+  <div data-k="top"><label for="tprice">Price for 1 litre (GH₵)</label><input class="big" id="tprice" inputmode="decimal" autocomplete="off"></div>
+  <div data-k="costs chop top"><label for="amount" id="amountL">Amount (GH₵)</label><input class="big" id="amount" inputmode="decimal" autocomplete="off"></div>
   <p id="calc" data-k="trips"></p>
   <button type="button" id="wide"></button>
   <p class="err" id="fE" role="alert" hidden style="margin:0"></p>
@@ -259,6 +266,8 @@ const printed=x=>tDate(x.ticket)||x.date;
 const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
 const clock=x=>x.time?(isNext(x)?'1':'0')+x.time:'';
 const net=t=>t.gross-t.tare-(t.deduct||0);
+const co=f=>f.by!=='brother',paidBy=f=>co(f)?0:f.amount||0; // top-ups the brother paid for are never deducted by the company
+const r2=n=>Math.round(n*100)/100;
 const workDay=()=>iso(new Date());
 const D={trips:[],fuel:[],costs:[],months:[],trucks:[],drivers:[]},live={};
 let view='enter',dy=workDay(),ym=dy.slice(0,7),db,assets,dl,sample,subs=[],timer,dead='',cur=null,busy=false,armed=false,G={},chopOf={},who=null;
@@ -283,11 +292,11 @@ const drv=x=>x.driver||(x.shift&&D.trucks.find(t=>t.id===x.truck)?.[x.shift+'Dri
 const gKey=(date,truck,name)=>date+'|'+truck+'|'+nameKey(name);
 function totals(plate){
   const f=a=>plate?a.filter(x=>x.truck===plate):a;
-  const T=f(D.trips),F=f(D.fuel),rate=inherit('rate').v,price=inherit('price').v;
-  const kg=sum(T,net),L=sum(F,x=>x.litres),blank=F.some(x=>(x.price??price)==null)||(price==null&&T.length>0&&!F.length);
+  const T=f(D.trips),F0=f(D.fuel),F=F0.filter(co),top=sum(F0,paidBy),rate=inherit('rate').v,price=inherit('price').v;
+  const kg=sum(T,net),L=sum(F0,x=>x.litres),Lc=sum(F,x=>x.litres),blank=F.some(x=>(x.price??price)==null)||(price==null&&T.length>0&&!F.length);
   const earned=rate==null?null:kg/1000*rate,fuel=blank?null:sum(F,x=>x.litres*(x.price??price)),costs=sum(f(D.costs),x=>x.amount),chop=sum(f(D.costs).filter(x=>x.chop),x=>x.amount);
   const due=earned==null||fuel==null?null:earned-fuel;
-  return {n:T.length,kg,L,earned,fuel,costs,chop,due,left:due==null?null:due-costs};
+  return {n:T.length,kg,L,Lc,top,topL:L-Lc,earned,fuel,costs,chop,due,left:due==null?null:due-costs-top};
 }
 function perDriver(){
   const m=new Map(),rate=inherit('rate').v;
@@ -342,7 +351,7 @@ function enter(ok){
   }).join('')+'</div>').join('')||`<p>${ok?'No trucks yet. Add one in the Money tab.':'Loading…'}</p>`;
   const m=D.trucks.length;$('dprog').textContent=ok&&m?n+(n===1?' trip, ':' trips, ')+(n-c?(n-c)+' chop due':n?'all chop sent':'no chop due'):'';
   const pairs=[],seen={};
-  for(const [k,a] of [['fuel',D.fuel],['costs',D.costs.filter(x=>!x.chop)]])for(const x of a){const id=k==='fuel'?[k,x.date,x.truck,x.litres]:[k,x.date,x.truck,x.amount,nameKey(x.what)];(seen[id]??=[]).push({k,x})}
+  for(const [k,a] of [['fuel',D.fuel],['costs',D.costs.filter(x=>!x.chop)]])for(const x of a){const id=k==='fuel'?[k,x.date,x.truck,x.litres,x.by||'',paidBy(x)]:[k,x.date,x.truck,x.amount,nameKey(x.what)];(seen[id]??=[]).push({k,x})}
   for(const t of D.trips)(seen['t'+t.ticket]??=[]).push({k:'trips',x:t});
   for(const g of Object.values(seen))if(g.length>1&&g.some(e=>!e.x.ok))pairs.push(g);
   $('twice').hidden=!ok||!pairs.length;
@@ -352,17 +361,29 @@ function enter(ok){
   $('lateBox').hidden=!ok||!late.length;
   $('late').innerHTML=late.map(d=>`<button data-go="${esc(d)}">${at(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}</button>`).join('');
 }
-let fKeys='',fTouched=false,fTwice='';
+let fKeys='',fTouched=false,fTwice='',fWho='',fTruck='',tRef=null,tBy='p';
+function fuelWho(){
+  for(const b of document.querySelectorAll('[data-fwho]'))b.setAttribute('aria-pressed',b.dataset.fwho===fWho);
+  const own=fWho==='brother';$('fIn').style.display=own?'none':'contents';$('fTop').hidden=!own;$('fTop').style.display=own?'contents':'none';
+  for(const b of $('fTrucks').children)b.setAttribute('aria-pressed',b.dataset.ftruck===fTruck);
+}
+const fHelp=()=>{$('fN').className='note';$('fN').textContent=fWho?'Type the litres and the price. The app works out the total. This fuel is not taken from what the company should pay.':'Type the litres each truck took. Leave a truck empty if it did not buy fuel.'};
+/** Litres with either the price or the total: fill in the other one. */
+function pair(l,p,a,by){
+  const L=num($(l).value),v=num($(by==='a'?a:p).value),to=$(by==='a'?p:a);
+  to.value=L>0&&v>0?r2(by==='a'?v/L:v*L):'';
+}
 function fuelPage(ok){
   const k=D.trucks.map(t=>t.id).join('|');
   if(k!==fKeys){fKeys=k;$('fIn').innerHTML=D.trucks.map((t,i)=>`<div><label for="fl${i}"><span class="plate">${esc(t.id)}</span> litres</label><input id="fl${i}" data-ft="${esc(t.id)}" inputmode="decimal" autocomplete="off" placeholder="0"></div>`).join('')}
+  if($('fTrucks').dataset.k!==k){$('fTrucks').dataset.k=k;$('fTrucks').innerHTML=D.trucks.map(t=>`<button type="button" data-ftruck="${esc(t.id)}">${esc(t.id)}</button>`).join('')}fuelWho();
   if(!fTouched)$('fDate').value=workDay();
   $('fSave').disabled=!ok||!D.trucks.length;
   const price=inherit('price').v;
   $('fills').innerHTML=D.trucks.map(t=>{
     const F=D.fuel.filter(x=>x.truck===t.id).sort((a,b)=>a.date!==b.date?(a.date<b.date?1:-1):b.at-a.at),x=totals(t.id);
-    return `<div><span class="plate">${esc(t.id)}</span><p style="margin:10px 0 6px"><b style="font-size:20px">${short(x.L)} litres</b> this month${F.length&&x.fuel!=null?', '+cedi(x.fuel)+' to be deducted':''}</p>`
-      +(F.map(f=>{const p=f.price??price;return `<button class="rec" data-rk="fuel" data-id="${esc(f.id)}" style="grid-template-columns:minmax(0,1fr) auto"><span><b>${dName(f.date)}</b><small>${(guest()?'Tap to see it':'Tap to change')}</small></span><span><b>${short(f.litres)} litres</b><small>${p==null?'Needs price':cedi(f.litres*p)}</small></span></button>`}).join('')||`<p class="note">${ok?'No fuel recorded for '+mName(ym)+' yet.':'Loading…'}</p>`)+'</div>';
+    return `<div><span class="plate">${esc(t.id)}</span><p style="margin:10px 0 6px"><b style="font-size:20px">${short(x.L)} litres</b> this month${F.some(co)&&x.fuel!=null?', '+cedi(x.fuel)+' to be deducted':''}</p>`+(x.topL?`<p style="margin:0 0 6px">Company ${short(x.Lc)} litres. Brother topped up <b>${short(x.topL)} litres for ${cedi(x.top)}</b>.</p>`:'')
+      +(F.map(f=>{const p=f.price??price;return `<button class="rec" data-rk="fuel" data-id="${esc(f.id)}" style="grid-template-columns:minmax(0,1fr) auto"><span><b>${dName(f.date)}</b><small>${co(f)?'':'Top-up, brother paid. '}${(guest()?'Tap to see it':'Tap to change')}</small></span><span><b>${short(f.litres)} litres</b><small>${!co(f)?cedi(paidBy(f)):p==null?'Needs price':cedi(f.litres*p)}</small></span></button>`}).join('')||`<p class="note">${ok?'No fuel recorded for '+mName(ym)+' yet.':'Loading…'}</p>`)+'</div>';
   }).join('')||`<p>${ok?'No trucks yet. Add one in the Money tab.':'Loading…'}</p>`;
 }
 function money(ok){
@@ -373,8 +394,8 @@ function money(ok){
   $('sum').innerHTML=[
     ['Carried',ok?tons(t.kg):'…',ok?t.n+(t.n===1?' trip':' trips'):''],
     ['Earned',ok&&t.earned!=null?cedi(t.earned):wait,ok&&t.earned!=null?tons(t.kg)+' × GH₵'+short(inherit('rate').v):''],
-    ['Fuel deduction',ok&&t.fuel!=null?cedi(t.fuel):ok?'Needs fuel price':'…',ok?short(t.L)+' litres'+(inherit('price').v!=null&&!D.fuel.some(x=>x.price!=null)?' × GH₵'+short(inherit('price').v):''):''],
-    ['Left for you',ok&&t.left!=null&&dpay!=null?cedi(t.left-dpay):wait,ok?cedi(t.costs)+' chop and costs'+(dpay!=null?', '+cedi(dpay)+' driver pay':''):'']
+    ['Fuel deduction',ok&&t.fuel!=null?cedi(t.fuel):ok?'Needs fuel price':'…',ok?short(t.Lc)+' litres'+(inherit('price').v!=null&&!D.fuel.some(x=>co(x)&&x.price!=null)?' × GH₵'+short(inherit('price').v):''):''],
+    ['Left for you',ok&&t.left!=null&&dpay!=null?cedi(t.left-dpay):wait,ok?cedi(t.costs)+' chop and costs'+(t.top?', '+cedi(t.top)+' fuel top-ups':'')+(dpay!=null?', '+cedi(dpay)+' driver pay':''):'']
   ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}<small>${r[2]}</small></dd></div>`).join('');
   const own=month();
   for(const k of ['rate','price','chop','dpay','dchop','paid']){
@@ -389,7 +410,7 @@ function money(ok){
   ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`<div class="tot"><dt>Pay this driver</dt><dd>${x.pay==null?'Needs his price per ton':cedi(x.pay)}</dd></div></dl></div>`).join('')||`<p>${ok?'No trips this month yet.':'Loading…'}</p>`;
   const shared=sum(D.costs.filter(c=>c.truck==='all'),c=>c.amount);
   $('trucks').innerHTML=D.trucks.length?D.trucks.map(k=>{const x=totals(k.id);return `<div><span class="plate">${esc(k.id)}</span><dl>`+[
-    ['Trips',x.n],['Carried',tons(x.kg)],['Earned',x.earned==null?'—':cedi(x.earned)],[`Fuel (${short(x.L)} litres)`,x.fuel==null?'Needs price':cedi(x.fuel)],['Driver chop',cedi(x.chop)],['Other costs',cedi(x.costs-x.chop)]
+    ['Trips',x.n],['Carried',tons(x.kg)],['Earned',x.earned==null?'—':cedi(x.earned)],[`Fuel (${short(x.Lc)} litres)`,x.fuel==null?'Needs price':cedi(x.fuel)],...(x.topL?[[`Brother’s top-up (${short(x.topL)} litres)`,cedi(x.top)]]:[]),['Driver chop',cedi(x.chop)],['Other costs',cedi(x.costs-x.chop)]
   ].map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')+`<div class="tot"><dt>Left before driver pay</dt><dd>${x.left==null?'Needs price':cedi(x.left)}</dd></div></dl></div>`}).join('')+(shared?`<p class="note">Costs shared by all trucks: ${cedi(shared)}. They are taken from the total only.</p>`:''):`<p>${ok?'No trucks yet.':'Loading…'}</p>`;
 }
 function list(ok){
@@ -401,6 +422,7 @@ function list(ok){
     if(x.date!==last)h+=`<h3 class="day">${dName(last=x.date)}</h3>`;
     const ph=x.photo?' · photo':'',p=x.price??price;
     const [a,b,c,d]=x.k==='trips'?['Trip',`${esc(x.driver||'No driver')}${x.time?' · '+esc(x.time):''}${isNext(x)?' on '+dShort(printed(x)):''} · ${esc(x.ticket||'No ticket number')}${ph}`,tons(net(x)),rate==null?'':cedi(net(x)/1000*rate)]
+      :x.k==='fuel'&&!co(x)?['Fuel top-up','Brother paid',short(x.litres)+' litres',cedi(paidBy(x))]
       :x.k==='fuel'?['Fuel',(x.photo?'photo':'for the truck'),short(x.litres)+' litres',p==null?'Needs price':cedi(x.litres*p)]
       :x.chop?['Driver chop'+(tripNo(tripOf(x))?', trip '+tripNo(tripOf(x)):''),esc(x.driver)+ph,cedi(x.amount),'']:[esc(x.what),'Cost'+ph,cedi(x.amount),''];
     h+=`<button class="rec" data-rk="${x.k}" data-id="${esc(x.id)}"><span class="plate">${x.truck==='all'?'All trucks':esc(x.truck)}</span><span><b>${a}</b><small>${b}</small></span><span><b>${c}</b><small>${d}</small></span></button>`;
@@ -436,7 +458,7 @@ for(const k of ['rate','price','chop','dpay','dchop','paid'])$(k).onchange=()=>{
     .catch(()=>{n.classList.add('err');n.textContent='Not saved. Please try again.'});
 };
 
-const F=['pre','date','time','truck','driver','ticket','gross','tare','deduct','litres','fprice','what','amount'];
+const F=['pre','date','time','truck','driver','ticket','gross','tare','deduct','litres','fBy','fprice','tprice','what','amount'];
 const fail=m=>{$('fE').textContent=m||'';$('fE').hidden=!m};
 const says=(m,bad)=>{$('rd').textContent=m||'';$('rd').hidden=!m;$('rd').className=bad?'err':''};
 const clean=v=>{const m=/^(\d{1,2}):?(\d\d)$/.exec(String(v).trim().replace(/[.\s]/g,':'));return m&&+m[1]<24&&+m[2]<60?m[1].padStart(2,'0')+':'+m[2]:''};
@@ -454,14 +476,14 @@ function calc(){
   $('tFull').textContent=f?'Ticket '+f:`The app adds ${preNow()||'the date'}${preNow()?' and the date':''} for you.`;$('preB').textContent=preNow()?`Not ${preNow()}? Change it`:'Add letters';$('preB').hidden=!!cur?.preOpen;$('preBox').hidden=cur?.k!=='trips'||!cur.preOpen;
 }
 function shape(){
-  const m=cur.chop?'chop':cur.k;$('payTo').innerHTML=cur.chop?telRow($('driver').value.trim()):'';
+  const own=cur.k==='fuel'&&$('fBy').value==='brother',m=cur.chop?'chop':own?'top':cur.k;$('amountL').textContent=own?'Total he paid (GH₵)':'Amount (GH₵)';$('payTo').innerHTML=cur.chop?telRow($('driver').value.trim()):'';
   for(const e of $('form').querySelectorAll('[data-k],[data-w]')){
     const f=e.querySelector('input,select')?.id;
     e.hidden=(e.dataset.k&&!e.dataset.k.split(' ').includes(m))||('w' in e.dataset&&!cur.wide&&!(f==='driver'&&cur.askDriver));
   }
   $('dateL').textContent=m==='trips'?'Date on the receipt':'Date';
   $('ctx').hidden=cur.wide;$('wide').hidden=cur.wide||!!cur.trip;
-  $('wide').textContent=m==='trips'?'Change date, truck or driver':m==='fuel'?'Change date, truck or price':'Change date, truck or driver';
+  $('wide').textContent=m==='trips'?'Change date, truck or driver':cur.k==='fuel'?'Change date, truck or price':'Change date, truck or driver';
   $('ctx').textContent=[$('driver').value,$('truck').value,dName($('date').value)].filter(Boolean).join(' · ');
 }
 function autos(){
@@ -477,7 +499,7 @@ function open(k,o={}){
   $('dT').textContent=o.title||(rec?'Edit ':'Add ')+(chop?'chop':{trips:'trip',fuel:'fuel',costs:'cost'}[k]);
   const ids=[...new Set([...D.trucks.map(t=>t.id),...(rec&&rec.truck!=='all'?[rec.truck]:[])])];
   $('truck').innerHTML=(k==='costs'&&!chop?'<option value="all">All trucks</option>':'')+ids.map(i=>`<option>${esc(i)}</option>`).join('');
-  const v={pre:lastPre(),date:view==='enter'?dy:workDay(),truck:$('truck').options[0].value,deduct:0,...(rec?{...rec,driver:k==='fuel'?'':drv(rec),fprice:rec.price,next:isNext(rec)}:{}),...o.vals};
+  const v={pre:lastPre(),date:view==='enter'?dy:workDay(),truck:$('truck').options[0].value,deduct:0,...(rec?{...rec,driver:k==='fuel'?'':drv(rec),fprice:rec.price,fBy:rec.by||'',tprice:k==='fuel'&&!co(rec)?r2(rec.amount/rec.litres):'',next:isNext(rec)}:{}),...o.vals};
   for(const f of F)$(f).value=v[f]??'';
   $('next').checked=!!v.next;$('drvs').innerHTML=[...new Set([...D.trucks.flatMap(t=>roster(t.id)),...D.drivers.map(d=>d.name)].filter(Boolean))].map(n=>`<option>${esc(n)}`).join('');
   if(!rec)autos();
@@ -489,7 +511,7 @@ function open(k,o={}){
   $('thumb').innerHTML=rec?.photo?`<a href="/_blob/${esc(rec.photo)}" target="_blank" rel="noopener"><img src="/_blob/${esc(rec.photo)}" alt="Saved photo"></a>`:'';
   calc();shape();
   const g=guest();for(const e of $('form').querySelectorAll('input,select'))e.disabled=g;$('save').hidden=g;$('cancel').textContent=g?'Close':'Cancel';if(g){$('del').hidden=$('wide').hidden=$('preB').hidden=true;$('dT').textContent=$('dT').textContent.replace('Edit ','See ')}
-  if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;
+  cur.tBy='a';if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;
   if(o.file)take(o.file,true);
   else if(!rec){const f=k==='trips'?'ticket':k==='fuel'?'litres':chop?'amount':'what';if(matchMedia('(pointer:fine)').matches)$(f).focus();else $('dT').focus?.()}
 }
@@ -540,14 +562,15 @@ async function take(file,scan){
   c.askDriver=!$('driver').value;tidy();calc();shape();
   says(warn.length?'Please check: '+warn.join('; ')+'.':'Filled in from the photo. Compare it with the ticket, then save.'+prev,warn.length);
 }
-$('fForm').oninput=e=>{if(e.target.id==='fDate')fTouched=true;fTwice=''};
+$('fForm').oninput=e=>{const i=e.target.id;if(i==='fDate')fTouched=true;fTwice='';if($('fN').className==='err')fHelp();if(i==='tP')tBy='p';if(i==='tA')tBy='a';if(/^t[LPA]$/.test(i))pair('tL','tP','tA',tBy)};
 $('fForm').onsubmit=async e=>{
   e.preventDefault();const say=(m,bad)=>{$('fN').textContent=m;$('fN').className=bad?'err':'note'},date=$('fDate').value,I=[...$('fIn').querySelectorAll('input')];
   if(!/^\d{4}-\d\d-\d\d$/.test(date))return say('Choose the date.',1);
+  if(fWho)return topUp(date,say);
   const rows=I.map(i=>({i,truck:i.dataset.ft,v:num(i.value)})).filter(r=>r.v!==null&&r.v!==0);
   if(!rows.length)return say('Type the litres for at least one truck.',1);
   const bad=rows.find(r=>Number.isNaN(r.v)||r.v<0);if(bad){bad.i.focus();return say('Check the litres for '+bad.truck+'. Numbers only.',1)}
-  const dup=rows.find(r=>D.fuel.some(x=>x.truck===r.truck&&x.date===date&&x.litres===r.v)),key=JSON.stringify([date,rows.map(r=>[r.truck,r.v])]);
+  const dup=rows.find(r=>D.fuel.some(x=>co(x)&&x.truck===r.truck&&x.date===date&&x.litres===r.v)),key=JSON.stringify([date,rows.map(r=>[r.truck,r.v])]);
   if(dup&&fTwice!==key){fTwice=key;return say(`${short(dup.v)} litres for ${dup.truck} on that day is already saved. If it bought the same again, press Save fuel once more.`,1)}
   $('fSave').disabled=true;$('fSave').textContent='Saving…';const done=[];
   try{
@@ -556,12 +579,30 @@ $('fForm').onsubmit=async e=>{
   }catch{say((done.length?'Saved '+done.join(', ')+'. The rest is not':'Not')+' saved yet. Press Save fuel again.',1)}
   finally{$('fSave').disabled=false;$('fSave').textContent='Save fuel'}
 };
+async function topUp(date,say){
+  const L=num($('tL').value),A=num($('tA').value),okN=v=>v!=null&&!Number.isNaN(v)&&v>0;
+  if(!fTruck)return say('Choose the truck that took the fuel.',1);
+  if(!okN(L)){$('tL').focus();return say('Type the litres he bought. Numbers only.',1)}
+  if(!okN(A)){$('tP').focus();return say('Type the price for 1 litre, or the total he paid. Numbers only.',1)}
+  const key=JSON.stringify([date,fTruck,L,A]);
+  if(fTwice!==key&&D.fuel.some(x=>!co(x)&&x.truck===fTruck&&x.date===date&&x.litres===L&&x.amount===A)){fTwice=key;return say(`This top-up for ${fTruck} on that day is already saved. If he bought the same again, press Save fuel once more.`,1)}
+  const truck=fTruck;$('fSave').disabled=true;$('fSave').textContent='Saving…';
+  try{
+    tRef??=db.collection('fuel').doc(window.book.nameFor('fuel',['topup',date,truck,L,A].join('-')));
+    await race(tRef.set({date,ym:date.slice(0,7),truck,litres:L,by:'brother',amount:A,price:null,photo:null,at:Date.now()}),20000);
+    tRef=null;fTwice='';fTouched=false;fTruck=fWho='';for(const i of ['tL','tP','tA'])$(i).value='';tBy='p';
+    say(`Saved for ${dName(date)}: ${truck}, ${short(L)} litres, ${cedi(A)} paid by your brother.`);setMonth(date.slice(0,7));
+  }catch{say('Not saved yet. Press Save fuel again.',1)}
+  finally{$('fSave').disabled=false;$('fSave').textContent='Save fuel'}
+}
 $('scan').onchange=()=>{const f=$('scan').files[0];$('scan').value='';if(f)open('trips',{wide:true,file:f,title:'New ticket'})};
 $('photo').onchange=()=>{const f=$('photo').files[0];$('photo').value='';if(f)take(f)};
 
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.tab){view=d.tab;view==='enter'?setMonth(dy.slice(0,7)):render();scrollTo(0,0)}
+  else if('fwho' in d){fWho=d.fwho;fTwice='';fuelWho();fHelp()}
+  else if(d.ftruck){fTruck=d.ftruck;tRef=null;fTwice='';fuelWho()}
   else if(d.day)setDay(iso(at(dy,+d.day)));
   else if(d.mon)setMonth(iso(new Date(+ym.slice(0,4),+ym.slice(5)-1+ +d.mon,1)).slice(0,7));
   else if(d.both)PAIRS[d.both].forEach(e=>db.doc(e.k+'/'+e.x.id).update({ok:true}).catch(()=>{}));
@@ -586,7 +627,8 @@ $('deduct').addEventListener('focus',()=>$('deduct').select());
 $('deduct').addEventListener('blur',()=>{if(!$('deduct').value.trim()){$('deduct').value='0';calc()}});
 $('preB').onclick=()=>{cur.preOpen=true;calc();$('pre').focus();$('pre').select()};
 $('wide').onclick=()=>{cur.wide=true;shape();$('date').focus()};
-$('form').addEventListener('input',e=>{if(e.target.type==='file')return;cur?.typed.add(e.target.id);calc();if(cur?.chop&&e.target.id==='driver')$('payTo').innerHTML=telRow($('driver').value.trim())});
+$('form').addEventListener('input',e=>{if(e.target.type==='file')return;cur?.typed.add(e.target.id);if(cur?.k==='fuel'&&$('fBy').value){const i=e.target.id;if(i==='tprice')cur.tBy='p';if(i==='amount')cur.tBy='a';if(['tprice','amount','litres'].includes(i))pair('litres','tprice','amount',cur.tBy)}calc();if(cur?.chop&&e.target.id==='driver')$('payTo').innerHTML=telRow($('driver').value.trim())});
+$('fBy').onchange=()=>{if(cur)shape()};
 $('date').onchange=$('truck').onchange=()=>{autos();calc()};
 $('form').addEventListener('keydown',e=>{
   if(e.key!=='Enter'||e.target.tagName!=='INPUT'||e.target.type==='file')return;
@@ -613,7 +655,7 @@ function read(){
     o.deduct=num($('deduct').value)??0;if(Number.isNaN(o.deduct))throw 'Deduct must be a number.';
     if(net(o)<=0)throw 'Gross must be bigger than tare. Check the two weights.';
   }else if(k==='fuel'){
-    o.litres=n('litres','Type the litres.',.01);o.price=num($('fprice').value);if(Number.isNaN(o.price))throw 'The fuel price must be a number.';
+    o.litres=n('litres','Type the litres.',.01);if($('fBy').value==='brother'){o.by='brother';o.amount=n('amount','Type the price for 1 litre, or the total he paid.',.01);o.price=null}else o.price=num($('fprice').value);if(Number.isNaN(o.price))throw 'The fuel price must be a number.';
 
   }else if(cur.chop){
     o.chop=true;o.what='Chop';o.driver=real($('driver').value);if(!o.driver)throw 'Type the driver’s name.';
